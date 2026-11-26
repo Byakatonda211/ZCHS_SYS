@@ -48,6 +48,8 @@ function iconSvg(name: string) {
       return `<svg ${common}><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>`;
     case "results":
       return `<svg ${common}><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`;
+    case "promotion":
+      return `<svg ${common}><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>`;
     case "headteacher":
       return `<svg ${common}><path d="M12 3l7 4v5c0 4-2.7 7.4-7 9-4.3-1.6-7-5-7-9V7l7-4z"/><path d="M9 12l2 2 4-5"/></svg>`;
     case "snapshot":
@@ -129,6 +131,45 @@ function isOLevel(payload: StudentReportPayload) {
 
 function reportLevelLabel(payload: StudentReportPayload) {
   return isALevel(payload) ? "A-Level" : "O-Level";
+}
+
+/** End-of-year decisions are printed only; enrolments are never changed. */
+function getPromotionStatus(payload: StudentReportPayload): string | null {
+  if (payload.reportType !== "O_EOT" && payload.reportType !== "A_EOT") return null;
+
+  const term = String(payload.termName || "").trim().toUpperCase().replace(/[\s._-]+/g, "");
+  if (!["TERM3", "TERMIII", "3RDTERM", "THIRDTERM", "3", "III"].includes(term)) return null;
+
+  const cls = String(payload.activeEnrollment?.class?.name || "")
+    .trim().toUpperCase().replace(/[\s._-]+/g, "");
+  const match = /^(?:S|SENIOR)([1-6])$/.exec(cls);
+  if (!match) return null;
+  const currentClass = Number(match[1]);
+  if (currentClass === 4 || currentClass === 6) return null;
+  if ((currentClass === 5) !== (payload.reportType === "A_EOT")) return null;
+
+  // Do not issue a promotion decision from a mismatched grading scale.
+  // E.g. a scheme weighted out of 100 must not use descriptors out of 3.
+  const maximum = schemeMaximum(payload.scheme);
+  const descriptorMaximum = Math.max(...payload.gradeDescriptors.map((d) => Number(d.maxMark)));
+  if (!Number.isFinite(maximum) || maximum <= 0 || !Number.isFinite(descriptorMaximum) || Math.abs(maximum - descriptorMaximum) > 0.01) {
+    return "CHECK GRADE SCALE";
+  }
+
+  const advised = "ADVISED TO SEE THE HEADTEACHER";
+  if (currentClass <= 3) {
+    const grade = String(payload.overallGrade || "").trim().toUpperCase();
+    if (!["A", "B", "C", "D", "E"].includes(grade)) return "CONFIRM OVERALL GRADE";
+    return ["A", "B", "C"].includes(grade) ? `PROMOTED TO S.${currentClass + 1}` : advised;
+  }
+
+  const stream = String(payload.activeEnrollment?.stream?.name || "").trim().toUpperCase();
+  const isScience = /\bSCIENCES?\b/.test(stream);
+  const isArts = /\bARTS?\b/.test(stream);
+  // A missing or ambiguous stream is not grounds for refusing promotion.
+  if (isScience === isArts) return "CONFIRM ENROLMENT STREAM";
+  if (payload.totalPoints === null || !Number.isFinite(payload.totalPoints)) return "CONFIRM TOTAL POINTS";
+  return payload.totalPoints >= (isScience ? 8 : 10) ? "PROMOTED TO S.6" : advised;
 }
 
 function visualRowCount(payload: StudentReportPayload) {
@@ -443,6 +484,7 @@ function renderOneReport(payload: StudentReportPayload, _index: number) {
   );
   const stream = streamName(payload);
   const paperCount = totalPapers(payload);
+  const promotionStatus = getPromotionStatus(payload);
 
   return `
     <section class="report-page ${levelClass} ${density}">
@@ -510,11 +552,16 @@ function renderOneReport(payload: StudentReportPayload, _index: number) {
         <section class="main-column">
           <div class="section-title"><span>${iconSvg("results")}</span><strong>Subject Achievement Level</strong></div>
           <div class="table-wrap">${subjectTable(payload)}</div>
-          <section class="report-lower-row ${isA ? "alevel-lower-row" : "olevel-lower-row"}">
+          <section class="report-lower-row ${isA ? "alevel-lower-row" : "olevel-lower-row"}${promotionStatus ? " with-promotion" : ""}">
             <div class="comment-box head-box">
               <div class="comment-title"><span>${iconSvg("headteacher")}</span><strong>Head Teacher's Comment</strong></div>
               <p>${esc(payload.headTeacherComment || "—")}</p>
             </div>
+            ${promotionStatus ? `
+              <div class="comment-box promotion-box">
+                <div class="comment-title"><span>${iconSvg("promotion")}</span><strong>PROMOTIONAL STATUS</strong></div>
+                <div class="promotion-message">${esc(promotionStatus)}</div>
+              </div>` : ""}
             <div class="signature-box">
               <div class="signature-slot ${hasSignature ? "has-signature" : ""}">
                 <div class="signature-line"></div>
@@ -1049,6 +1096,30 @@ export function renderModernReportDocument(
       color: #000 !important;
       font-weight: 900 !important;
     }
+
+    /* Promotion occupies only the former comment area. Keep the existing
+       row height, signature column width and right-hand grade-scale panel. */
+    .report-lower-row.with-promotion {
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 44mm;
+      column-gap: 1.5mm;
+    }
+    .level-a .report-lower-row.with-promotion { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 42mm; }
+    .density-compact .report-lower-row.with-promotion { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 40mm; column-gap: 1.2mm; }
+    .density-compact.level-a .report-lower-row.with-promotion { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 39mm; }
+    .density-tight .report-lower-row.with-promotion,
+    .density-ultra .report-lower-row.with-promotion { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 35mm; column-gap: 1mm; }
+    .with-promotion .promotion-box { display: flex; flex-direction: column; min-width: 0; }
+    .with-promotion .promotion-box .comment-title { flex: 0 0 auto; gap: 0.9mm; padding: 0 1mm; letter-spacing: 0.025em; font-size: 6pt; }
+    .with-promotion .promotion-box .comment-title span { flex: 0 0 4.6mm; min-width: 4.6mm; height: 4.6mm; padding: 0.65mm; }
+    .with-promotion .promotion-box .comment-title strong { min-width: 0; }
+    .with-promotion .promotion-message { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 1mm; color: #000; font-size: 9pt; line-height: 1.18; font-weight: 900; overflow-wrap: anywhere; }
+    .density-compact .with-promotion .promotion-message { font-size: 8pt; }
+    .density-tight .with-promotion .promotion-message,
+    .density-ultra .with-promotion .promotion-message { font-size: 7pt; }
+    .density-tight .with-promotion .promotion-box .comment-title,
+    .density-ultra .with-promotion .promotion-box .comment-title { font-size: 5.4pt; }
+    .density-tight .with-promotion .promotion-box .comment-title span,
+    .density-ultra .with-promotion .promotion-box .comment-title span { flex-basis: 4mm; min-width: 4mm; height: 4mm; }
 
     @media screen {
       body { background: #e5e7eb; padding: 16px; }
