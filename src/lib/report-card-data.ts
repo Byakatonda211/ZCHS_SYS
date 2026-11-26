@@ -99,23 +99,24 @@ export const DEFAULT_O_LEVEL_DESCRIPTORS: GradeDescriptorRow[] = [
   { grade: "E", achievementLevel: "Elementary", minMark: 0, maxMark: 24.99, descriptor: "Demonstrates below the basic level of competency in applying the acquired knowledge and skills in real-life situations.", order: 5 },
 ];
 
+// Fallback only, used when no A-Level scheme descriptors have been saved.
 export const DEFAULT_A_LEVEL_DESCRIPTORS: GradeDescriptorRow[] = [
-  // A-Level reports use the same broad A-E scale as O-Level reports.
-  // Points are handled separately: principal subjects A=5 ... E=1,
-  // while GP/Subsidiary Math/Subsidiary ICT can contribute a maximum of 1 point.
-  { grade: "A", achievementLevel: "Exceptional", minMark: 85, maxMark: 100, descriptor: "Demonstrates an exceptional level of understanding and application across the subject requirements.", order: 1 },
-  { grade: "B", achievementLevel: "Outstanding", minMark: 70, maxMark: 84.99, descriptor: "Demonstrates a strong level of understanding with confident application of knowledge and skills.", order: 2 },
-  { grade: "C", achievementLevel: "Satisfactory", minMark: 50, maxMark: 69.99, descriptor: "Demonstrates adequate understanding and acceptable application of the required knowledge and skills.", order: 3 },
-  { grade: "D", achievementLevel: "Basic", minMark: 25, maxMark: 49.99, descriptor: "Demonstrates basic understanding and requires further support to improve application and consistency.", order: 4 },
-  { grade: "E", achievementLevel: "Elementary", minMark: 0, maxMark: 24.99, descriptor: "Demonstrates elementary achievement and needs significant improvement in knowledge and skill application.", order: 5 },
+  { grade: "A", achievementLevel: "Excellent", minMark: 85, maxMark: 100, descriptor: "Excellent", order: 1 },
+  { grade: "B", achievementLevel: "Very Good", minMark: 75, maxMark: 84, descriptor: "Very Good", order: 2 },
+  { grade: "C", achievementLevel: "Good", minMark: 65, maxMark: 74, descriptor: "Good", order: 3 },
+  { grade: "D", achievementLevel: "Credit", minMark: 55, maxMark: 64, descriptor: "Credit", order: 4 },
+  { grade: "E", achievementLevel: "Satisfactory", minMark: 45, maxMark: 54, descriptor: "Satisfactory", order: 5 },
+  { grade: "O", achievementLevel: "Subsidiary", minMark: 35, maxMark: 44, descriptor: "Subsidiary", order: 6 },
+  { grade: "F", achievementLevel: "Fail", minMark: 0, maxMark: 34, descriptor: "Fail", order: 7 },
 ];
 
 export function getEffectiveGradeDescriptors(reportType: ReportType | string, schemeDescriptors?: GradeDescriptorRow[]) {
-  if (reportType === "A_MID" || reportType === "A_EOT") return DEFAULT_A_LEVEL_DESCRIPTORS;
-  return Array.isArray(schemeDescriptors) && schemeDescriptors.length > 0 ? schemeDescriptors : DEFAULT_O_LEVEL_DESCRIPTORS;
+  if (Array.isArray(schemeDescriptors) && schemeDescriptors.length > 0) return schemeDescriptors;
+  return reportType === "A_MID" || reportType === "A_EOT" ? DEFAULT_A_LEVEL_DESCRIPTORS : DEFAULT_O_LEVEL_DESCRIPTORS;
 }
 
 export function round2(v: any) {
+  if (v === null || v === undefined) return null;
   const n = Number(v);
   if (!Number.isFinite(n)) return null;
   return Math.round(n * 100) / 100;
@@ -134,33 +135,47 @@ export function formatMark(value: number | null) {
   return s.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
 }
 
-export function formatPdfMark(value: number | null, reportType: ReportType | string) {
+// Small competency scales retain their decimal marks, even on end-term reports.
+export function usesWholeReportMarks(reportType: ReportType | string, maximum = 100) {
+  return (reportType === "O_EOT" || reportType === "A_EOT") && maximum >= 10;
+}
+
+export function formatPdfMark(value: number | null, reportType: ReportType | string, maximum = 100) {
   if (value === null || Number.isNaN(Number(value))) return "—";
-  if (reportType === "O_EOT" || reportType === "A_EOT") {
+  if (usesWholeReportMarks(reportType, maximum)) {
     const rounded = roundHalfUpToWhole(value);
     return rounded === null ? "—" : String(rounded);
   }
   return formatMark(value);
 }
 
-export function gradeScore(score: number | null, descriptors: GradeDescriptorRow[]) {
-  if (score === null) return "—";
+export function gradeScore(score: number | null, descriptors: GradeDescriptorRow[], wholeMarks = false) {
+  if (score === null || score === undefined || !Number.isFinite(Number(score))) return "—";
   const n = Number(score);
-  if (!Number.isFinite(n)) return "—";
-
-  const sorted = [...(descriptors || [])].sort((a, b) => Number(a.minMark) - Number(b.minMark));
+  const sorted = [...(descriptors || [])].filter((d) =>
+    Number.isFinite(Number(d.minMark)) && Number.isFinite(Number(d.maxMark)) && Number(d.minMark) <= Number(d.maxMark)
+  ).sort((a, b) => Number(b.minMark) - Number(a.minMark));
+  if (!sorted.length) return "—";
   const epsilon = 0.000001;
-  const matches = sorted.filter((d) => n + epsilon >= Number(d.minMark) && n - epsilon <= Number(d.maxMark));
-  const found = matches.sort((a, b) => Number(b.minMark) - Number(a.minMark))[0];
-  if (found?.grade) return found.grade;
+  const minimum = Math.min(...sorted.map((d) => Number(d.minMark)));
+  const maximum = Math.max(...sorted.map((d) => Number(d.maxMark)));
+  // Never silently award a top/bottom grade to an out-of-scale mark.
+  if (n < minimum - epsilon || n > maximum + epsilon) return "—";
+  const match = (value: number) => sorted.find((d) =>
+    value + epsilon >= Number(d.minMark) && value - epsilon <= Number(d.maxMark)
+  )?.grade;
+  if (wholeMarks) return match(roundHalfUpToWhole(n)!) || "—";
+  const exact = match(n);
+  if (exact) return exact;
 
-  if (sorted.length > 0) {
-    if (n < Number(sorted[0].minMark)) return sorted[0].grade || "—";
-    if (n > Number(sorted[sorted.length - 1].maxMark)) return sorted[sorted.length - 1].grade || "—";
-  }
-  return "—";
+  // In decimal gaps between configured bands, round to a whole mark on
+  // ordinary scales, or to the configured precision on small point scales.
+  const precision = maximum >= 10 ? 0 : Math.max(...sorted.flatMap((d) =>
+    [d.minMark, d.maxMark].map((v) => (String(Number(v)).split(".")[1] || "").length)
+  ));
+  const factor = 10 ** precision;
+  return match(Math.round(n * factor + epsilon) / factor) || "—";
 }
-
 
 export function schemeMaximum(scheme: Pick<SchemeApiRow, "components"> | null | undefined) {
   const components = scheme?.components || [];
@@ -173,13 +188,13 @@ function normalizeSubjectName(name: string) {
 
 export function isTemporarySubsidiarySubject(subjectName: string) {
   const n = normalizeSubjectName(subjectName);
-  return n === "GENERAL PAPER" || n === "GP" || n === "SUBSIDIARY MATHEMATICS" || n === "SUBSIDIARY MATH" || n === "SUB MATH" || n === "SUB MATHS" || n === "INFORMATION AND COMMUNICATION TECHNOLOGY" || n === "ICT";
+  return n === "GENERAL PAPER" || n === "GP" || n === "SUBSIDIARY MATHEMATICS" || n === "SUBSIDIARY MATH" || n === "SUB MATH" || n === "SUB MATHS" || n === "INFORMATION AND COMMUNICATION TECHNOLOGY" || n === "ICT" || n === "SUBSIDIARY ICT" || n === "SUB ICT" || n === "SUBSIDIARY INFORMATION AND COMMUNICATION TECHNOLOGY" || n === "SUBSIDIARY MATHS";
 }
 
-export function gradeSubjectScore(subjectName: string, score: number | null, descriptors: GradeDescriptorRow[]) {
-  // Subsidiary subjects use the same displayed A-E grade scale on the report,
+export function gradeSubjectScore(subjectName: string, score: number | null, descriptors: GradeDescriptorRow[], wholeMarks = false) {
+  // Subsidiary subjects use the configured report grading scale,
   // but their contribution to the total points is capped separately in getALevelPoints().
-  return gradeScore(score, descriptors);
+  return gradeScore(score, descriptors, wholeMarks);
 }
 
 export function getALevelPoints(subjectName: string, grade: string) {
@@ -341,6 +356,7 @@ async function pickRemarkFromDb(params: {
   score: number | null;
   schemeMax?: number;
 }) {
+  if (params.score === null) return "—";
   const level = params.reportType.startsWith("A_") ? "A_LEVEL" : "O_LEVEL";
   const cleanGrade = normalizeRemarkGrade(params.grade);
   const rawScore = Number(params.score);
@@ -455,10 +471,8 @@ export async function buildStudentReportPayload(params: {
   const { studentId, academicYearId, termId, reportType } = params;
   const isALevelReport = reportType === "A_MID" || reportType === "A_EOT";
   const scheme = await loadScheme(reportType);
-  const schemeMax = scheme.components.reduce(
-    (sum, component) => sum + (Number(component.weightOutOf ?? 0) || 0),
-    0,
-  );
+  const schemeMax = schemeMaximum(scheme);
+  const wholeMarks = usesWholeReportMarks(reportType, schemeMax);
 
   const [student, academicYear, term] = await Promise.all([
     prisma.student.findUnique({
@@ -557,14 +571,14 @@ export async function buildStudentReportPayload(params: {
         // the report still displays dashes for that paper, but the paper contributes 0
         // to the subject average instead of being skipped.
         const paperTotalsForAverage = paperRows.map((p) => {
-          if (reportType === "A_EOT") return roundHalfUpToWhole(p.total) ?? 0;
+          if (wholeMarks) return roundHalfUpToWhole(p.total) ?? 0;
           return typeof p.total === "number" && Number.isFinite(p.total) ? p.total : 0;
         });
-        const subjectTotalRaw = paperTotalsForAverage.length
+        const subjectTotalRaw = paperRows.some((p) => p.total !== null) && paperTotalsForAverage.length
           ? paperTotalsForAverage.reduce((sum, value) => sum + value, 0) / paperTotalsForAverage.length
           : null;
-        const subjectTotal = reportType === "A_EOT" ? roundHalfUpToWhole(subjectTotalRaw) : subjectTotalRaw === null ? null : round2(subjectTotalRaw);
-        const subjectGrade = gradeSubjectScore(subject.subjectName, subjectTotal, scheme.gradeDescriptors);
+        const subjectTotal = wholeMarks ? roundHalfUpToWhole(subjectTotalRaw) : subjectTotalRaw === null ? null : round2(subjectTotalRaw);
+        const subjectGrade = gradeSubjectScore(subject.subjectName, subjectTotal, scheme.gradeDescriptors, wholeMarks);
 
         provisionalRows.push({
           subjectId: subject.subjectId,
@@ -582,13 +596,13 @@ export async function buildStudentReportPayload(params: {
 
     const componentScores = await Promise.all(scheme.components.map((component, i) => fetchComponentScore(subject.subjectId, component, i)));
     const totalRaw = sumNumbers(componentScores.map((c) => c.weightedScore));
-    const total = reportType === "A_EOT" && totalRaw !== null ? roundHalfUpToWhole(totalRaw) : totalRaw;
+    const total = reportType === "A_EOT" && wholeMarks && totalRaw !== null ? roundHalfUpToWhole(totalRaw) : totalRaw;
     provisionalRows.push({
       subjectId: subject.subjectId,
       subjectName: subject.subjectName,
       componentScores,
       total,
-      grade: gradeSubjectScore(subject.subjectName, total, scheme.gradeDescriptors),
+      grade: gradeSubjectScore(subject.subjectName, total, scheme.gradeDescriptors, wholeMarks),
       teacherInitials: teacherMap[subject.subjectId] || "—",
       papers: [],
       isPaperBased: false,
@@ -603,7 +617,7 @@ export async function buildStudentReportPayload(params: {
   const overallAverage = subjectTotalsForAverage.length > 0
     ? round2(subjectTotalsForAverage.reduce((sum, v) => sum + v, 0) / subjectTotalsForAverage.length)
     : null;
-  const overallGrade = gradeScore(overallAverage, scheme.gradeDescriptors);
+  const overallGrade = gradeScore(overallAverage, scheme.gradeDescriptors, wholeMarks);
 
   const rows: SubjectReportRow[] = [];
   for (const row of provisionalRows) {
@@ -611,7 +625,7 @@ export async function buildStudentReportPayload(params: {
       target: "TEACHER",
       reportType,
       grade: row.grade,
-      score: row.total,
+      score: wholeMarks ? roundHalfUpToWhole(row.total) : row.total,
       schemeMax,
     });
     rows.push({ ...row, teacherComment: comment });
@@ -621,7 +635,7 @@ export async function buildStudentReportPayload(params: {
     target: "HEADTEACHER",
     reportType,
     grade: overallGrade,
-    score: overallAverage,
+    score: wholeMarks ? roundHalfUpToWhole(overallAverage) : overallAverage,
     schemeMax,
   });
   const totalPoints = isALevelReport ? rows.reduce((sum, row) => sum + getALevelPoints(row.subjectName, row.grade), 0) : null;
