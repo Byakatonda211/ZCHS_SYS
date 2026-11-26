@@ -184,21 +184,17 @@ function densityClass(payload: StudentReportPayload) {
   return "density-normal";
 }
 
-function gradeCounts(rows: SubjectReportRow[], aLevel = false) {
-  const order = aLevel
-    ? ["A", "B", "C", "D", "E", "—"]
-    : ["A", "B", "C", "D", "E", "—"];
+function gradeCounts(payload: StudentReportPayload) {
+  const normalize = (grade: string) => String(grade || "—").trim().toUpperCase() || "—";
+  const order = payload.gradeDescriptors.map((d) => normalize(d.grade));
   const map = new Map<string, number>();
-  for (const row of rows) {
-    const grade =
-      String(row.grade || "—")
-        .trim()
-        .toUpperCase() || "—";
+  for (const row of payload.rows) {
+    const grade = normalize(row.grade);
     map.set(grade, (map.get(grade) || 0) + 1);
   }
-  return order
-    .filter((grade) => map.has(grade))
-    .map((grade) => ({ grade, count: map.get(grade) || 0 }));
+  const grades = [...new Set([...order, ...map.keys()])].filter((g) => g !== "—");
+  grades.push("—");
+  return grades.filter((grade) => map.has(grade)).map((grade) => ({ grade, count: map.get(grade) || 0 }));
 }
 
 function descriptorForGrade(payload: StudentReportPayload, grade: string) {
@@ -247,7 +243,7 @@ function performanceMessage(payload: StudentReportPayload) {
 function pointsLegend() {
   return `
     <div class="points-legend">
-      <span>A = 5</span><span>B = 4</span><span>C = 3</span><span>D = 2</span><span>E = 1</span>
+      <span>A = 5</span><span>B = 4</span><span>C = 3</span><span>D = 2</span><span>E = 1</span><span>O / F = 0</span>
       <span class="subsidiary-note">GP / Subsidiary Math / ICT: 1 point only for C grade or above</span>
     </div>`;
 }
@@ -255,7 +251,7 @@ function pointsLegend() {
 function statCards(payload: StudentReportPayload) {
   const best = payload.bestRow;
   const lowest = payload.lowestRow;
-  const overall = formatPdfMark(payload.overallAverage, payload.reportType);
+  const overall = formatPdfMark(payload.overallAverage, payload.reportType, schemeMaximum(payload.scheme));
   const grade = payload.overallGrade || "—";
   const isA = isALevel(payload);
   const cards = [
@@ -274,13 +270,13 @@ function statCards(payload: StudentReportPayload) {
     {
       icon: "best",
       label: "Best Subject",
-      value: best ? formatPdfMark(best.total, payload.reportType) : "—",
+      value: best ? formatPdfMark(best.total, payload.reportType, schemeMaximum(payload.scheme)) : "—",
       detail: best ? best.subjectName : "—",
     },
     {
       icon: "low",
       label: "Lowest Subject",
-      value: lowest ? formatPdfMark(lowest.total, payload.reportType) : "—",
+      value: lowest ? formatPdfMark(lowest.total, payload.reportType, schemeMaximum(payload.scheme)) : "—",
       detail: lowest ? lowest.subjectName : "—",
     },
   ];
@@ -312,7 +308,7 @@ function statCards(payload: StudentReportPayload) {
 }
 
 function gradeDistribution(payload: StudentReportPayload) {
-  const counts = gradeCounts(payload.rows, isALevel(payload));
+  const counts = gradeCounts(payload);
   const total = Math.max(payload.rows.length, 1);
 
   return counts
@@ -379,13 +375,13 @@ function subjectRows(payload: StudentReportPayload) {
                     const entry = paper.componentScores.find(
                       (c) => c.assessmentId === component.assessmentId,
                     );
-                    return `<td class="center score-cell">${esc(formatPdfMark(entry?.weightedScore ?? null, payload.reportType))}</td>`;
+                    return `<td class="center score-cell">${esc(formatPdfMark(entry?.weightedScore ?? null, payload.reportType, schemeMaximum(payload.scheme)))}</td>`;
                   })
                   .join("")}
                 ${
                   paperIndex === 0
                     ? `
-                      <td class="center strong" rowspan="${papers.length}">${esc(formatPdfMark(row.total, payload.reportType))}</td>
+                      <td class="center strong" rowspan="${papers.length}">${esc(formatPdfMark(row.total, payload.reportType, schemeMaximum(payload.scheme)))}</td>
                       <td class="center" rowspan="${papers.length}"><span class="grade-pill grade-${esc(row.grade)}">${esc(row.grade)}</span></td>
                       ${pointColumn ? `<td class="center strong points-cell" rowspan="${papers.length}">${points}</td>` : ""}
                       <td class="comment" rowspan="${papers.length}">${esc(row.teacherComment || "—")}</td>
@@ -407,10 +403,10 @@ function subjectRows(payload: StudentReportPayload) {
               const entry = row.componentScores.find(
                 (c) => c.assessmentId === component.assessmentId,
               );
-              return `<td class="center score-cell">${esc(formatPdfMark(entry?.weightedScore ?? null, payload.reportType))}</td>`;
+              return `<td class="center score-cell">${esc(formatPdfMark(entry?.weightedScore ?? null, payload.reportType, schemeMaximum(payload.scheme)))}</td>`;
             })
             .join("")}
-          <td class="center strong">${esc(formatPdfMark(row.total, payload.reportType))}</td>
+          <td class="center strong">${esc(formatPdfMark(row.total, payload.reportType, schemeMaximum(payload.scheme)))}</td>
           <td class="center"><span class="grade-pill grade-${esc(row.grade)}">${esc(row.grade)}</span></td>
           ${pointColumn ? `<td class="center strong points-cell">${points}</td>` : ""}
           <td class="comment">${esc(row.teacherComment || "—")}</td>
@@ -528,7 +524,7 @@ function renderOneReport(payload: StudentReportPayload, _index: number) {
         <div class="performance-card">
           <div class="score-tile">
             <span>Overall Average</span>
-            <strong>${esc(formatPdfMark(payload.overallAverage, payload.reportType))}</strong>
+            <strong>${esc(formatPdfMark(payload.overallAverage, payload.reportType, schemeMaximum(payload.scheme)))}</strong>
             ${scoreScale ? `<small class="score-scale">${esc(scoreScale)}</small>` : ""}
             <div class="score-track"><i style="width:${averagePct}%"></i></div>
           </div>
@@ -585,10 +581,10 @@ function renderOneReport(payload: StudentReportPayload, _index: number) {
             ${gradeDistribution(payload)}
           </div>
 
-          <div class="side-panel weights-panel">
+          ${!isA ? `<div class="side-panel weights-panel">
             <div class="panel-title"><span>${iconSvg("weights")}</span><strong>Assessment Weights</strong></div>
             <div class="chips">${assessmentChips(payload)}</div>
-          </div>
+          </div>` : ""}
 
           <div class="side-panel scale-panel">
             <div class="panel-title"><span>${iconSvg("scale")}</span><strong>${isA ? "A-Level Grade & Points" : "Grade Scale"}</strong></div>
@@ -1116,6 +1112,18 @@ export function renderModernReportDocument(
     .density-ultra .with-promotion .promotion-box .comment-title { font-size: 5.4pt; }
     .density-tight .with-promotion .promotion-box .comment-title span,
     .density-ultra .with-promotion .promotion-box .comment-title span { flex-basis: 4mm; min-width: 4mm; height: 4mm; }
+
+    /* A-Level now has room for its full scheme-defined grade scale. */
+    .level-a .distribution-panel .grade-dist-row { padding-top: 0.5mm; padding-bottom: 0.5mm; }
+    .level-a .side-column .grade-mini { height: 4.2mm; min-width: 5.8mm; }
+    .level-a .side-column .side-panel { flex-shrink: 0; }
+    .level-a .side-column .scale-panel { flex-shrink: 1; }
+    .level-a .scale-row { padding-top: 0.55mm; padding-bottom: 0.55mm; }
+    .level-a .scale-panel { flex: 1 1 auto; }
+    .level-a .scale-row { grid-template-columns: 8mm minmax(0, 1fr) 16mm; }
+    .density-compact.level-a .scale-row { grid-template-columns: 7.5mm minmax(0, 1fr) 15mm; }
+    .density-tight.level-a .scale-row, .density-ultra.level-a .scale-row { grid-template-columns: 6.5mm minmax(0, 1fr) 13mm; }
+    .level-a .scale-row > span:nth-child(2) { overflow-wrap: anywhere; }
 
     @media screen {
       body { background: #e5e7eb; padding: 16px; }
