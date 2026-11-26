@@ -163,11 +163,26 @@ function getPromotionStatus(payload: StudentReportPayload): string | null {
     return ["A", "B", "C"].includes(grade) ? `PROMOTED TO S.${currentClass + 1}` : advised;
   }
 
-  const stream = String(payload.activeEnrollment?.stream?.name || "").trim().toUpperCase();
-  const isScience = /\bSCIENCES?\b/.test(stream);
-  const isArts = /\bARTS?\b/.test(stream);
-  // A missing or ambiguous stream is not grounds for refusing promotion.
-  if (isScience === isArts) return "CONFIRM ENROLMENT STREAM";
+  // Classify S.5 from enrolled subjects, not from stream names or available marks.
+  // The report rows include enrolled subjects even when their marks are missing.
+  const subjectNames = payload.rows
+    .map((row) => String(row.subjectName || "").toUpperCase()
+      .replace(/[^A-Z0-9]+/g, " ").trim())
+    .filter((name) => name && name !== "UNNAMED SUBJECT");
+  if (subjectNames.length === 0) return "CONFIRM ENROLLED SUBJECTS";
+
+  const scienceSubjects = new Set([
+    "BIOLOGY", "CHEMISTRY", "PHYSICS", "AGRICULTURE",
+    "AGRICULTURE SCIENCE", "AGRICULTURAL SCIENCE",
+    "MATHEMATICS", "MATH", "MATHS", "PRINCIPAL MATHEMATICS",
+    "PRINCIPAL MATH", "PRINCIPAL MATHS", "MATHEMATICS PRINCIPAL",
+    "MATH PRINCIPAL", "MATHS PRINCIPAL",
+  ]);
+  const isScience = subjectNames.some((name) => {
+    // Explicitly exclude subsidiary mathematics, including abbreviated names.
+    if (/\b(?:SUBSIDIARY|SUB|S MTC|S MATH|S MATHS)\b/.test(name)) return false;
+    return scienceSubjects.has(name);
+  });
   if (payload.totalPoints === null || !Number.isFinite(payload.totalPoints)) return "CONFIRM TOTAL POINTS";
   return payload.totalPoints >= (isScience ? 8 : 10) ? "PROMOTED TO S.6" : advised;
 }
